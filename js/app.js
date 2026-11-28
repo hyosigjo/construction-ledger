@@ -9,8 +9,8 @@
   const DEFAULT_SETTINGS = {
     id: 'settings',
     companies: [
-      { id: 'c1', name: '사업체 1', type: 'individual', bizNo: '', note: '' },
-      { id: 'c2', name: '사업체 2', type: 'individual', bizNo: '', note: '' },
+      { id: 'c1', name: '호미건축', type: 'individual', bizNo: '', note: '' },
+      { id: 'c2', name: 'KL건설', type: 'individual', bizNo: '', note: '' },
     ],
     activeCompanyId: 'c1',
   };
@@ -60,6 +60,7 @@
 
   // ───────────────────────── 데이터 로드/저장 ─────────────────────────
   async function load() {
+    await db.init();
     S.settings = (await db.get('meta', 'settings')) || null;
     if (!S.settings) { S.settings = DEFAULT_SETTINGS; await db.put('meta', S.settings); }
     S.sites = await db.all('sites');
@@ -77,72 +78,11 @@
     return S.urls[id];
   }
 
-  // ───────────────────────── 기한 계산 ─────────────────────────
-  function hadWorkersIn(k) { return myLogs().some((l) => ym(l.date) === k && (l.attendance || []).length); }
-  function hadRetireSiteIn(k) {
-    return myLogs().some((l) => ym(l.date) === k && (S.sites.find((s) => s.id === l.siteId) || {}).retirementFund);
-  }
+  // ───────────────────────── 기한 계산 (js/core.js 위임) ─────────────────────────
+  const ctx = () => ({ company: company(), sites: mySites(), workers: myWorkers(), logs: myLogs(), done: S.done });
   function isDone(key) { return S.done.find((d) => d.id === key); }
-
-  function computeDeadlines(fromYMD, toYMD_) {
-    const out = [];
-    const c = company();
-    // 월별
-    let k = ym(fromYMD);
-    const endK = ym(toYMD_);
-    while (k <= endK) {
-      const prev = shiftYM(k, -1);
-      for (const r of RULES.monthly) {
-        const day = r.day === 'last' ? lastDayOf(k) : r.day;
-        const due = `${k}-${String(day).padStart(2, '0')}`;
-        let applies = true;
-        if (r.needsWorkers) applies = hadWorkersIn(prev);
-        if (r.needsRetireSite) applies = hadRetireSiteIn(prev);
-        out.push({ key: `${c.id}:${r.id}:${k}`, title: r.title, agency: r.agency, due, desc: r.desc,
-          sub: `${Number(prev.slice(5))}월분`, applies, kind: 'monthly' });
-      }
-      k = shiftYM(k, 1);
-    }
-    // 연간
-    const y0 = Number(fromYMD.slice(0, 4)), y1 = Number(toYMD_.slice(0, 4));
-    for (let y = y0; y <= y1; y++) {
-      for (const r of RULES.yearly(c.type)) {
-        const due = `${y}-${String(r.month).padStart(2, '0')}-${String(r.day).padStart(2, '0')}`;
-        out.push({ key: `${c.id}:${r.id}:${y}`, title: r.title, agency: r.agency, due, desc: r.desc || '', applies: true, kind: 'yearly' });
-      }
-    }
-    // 법인 등기 (임기 만료 → 2주 내 등기). 지난 것도 완료 전까지는 가장 최근 1건을 계속 표시
-    const corp = RULES.corporateTasks(c, toYMD_).map((t) => ({ key: `${c.id}:${t.id}`, title: t.title, agency: t.agency, due: t.due, desc: t.desc, applies: true, kind: 'corp', sticky: true }));
-    const pastOpen = corp.filter((t) => t.due < fromYMD && !isDone(t.key));
-    for (const t of corp) if (t.due >= fromYMD || t === pastOpen[pastOpen.length - 1]) out.push(t);
-    // 공사별
-    for (const s of mySites()) {
-      for (const t of RULES.siteTasks(s)) {
-        out.push({ key: `${s.id}:${t.id}`, title: t.title, agency: t.agency, due: t.due, desc: t.desc,
-          sub: s.name, applies: !t.optional, kind: 'site', siteId: s.id });
-      }
-    }
-    // 기한이 토·일이면 다음 월요일로 (국세기본법·민법의 기간 말일 공휴일 규정). 공휴일은 수동 확인 필요.
-    for (const d of out) {
-      const wd = new Date(d.due + 'T00:00:00').getDay();
-      if (wd === 6 || wd === 0) { d.origDue = d.due; d.due = addDays(d.due, wd === 6 ? 2 : 1); d.shifted = true; }
-    }
-    return out.filter((d) => (d.sticky && d.due < fromYMD) || (d.due >= fromYMD && d.due <= toYMD_))
-      .map((d) => Object.assign(d, { done: isDone(d.key) || null, dday: daysUntil(d.due) }))
-      .sort((a, b) => a.due.localeCompare(b.due));
-  }
-
-  function proofIssuesForMonth(k) {
-    const list = [];
-    for (const l of myLogs()) {
-      if (ym(l.date) !== k) continue;
-      for (const e of l.expenses || []) {
-        const issues = RULES.checkExpense(e);
-        if (issues.length) list.push({ log: l, exp: e, issues });
-      }
-    }
-    return list;
-  }
+  function computeDeadlines(fromYMD, toYMD_) { return CORE.computeDeadlines(ctx(), fromYMD, toYMD_, today()); }
+  function proofIssuesForMonth(k) { return CORE.proofIssues(ctx(), k); }
 
   // ───────────────────────── 라우팅 ─────────────────────────
   function route() {
@@ -264,6 +204,7 @@
   }
 
   function backupNotice() {
+    if (db.mode === 'file') return '';
     const total = S.logs.length;
     if (total < 5) return '';
     const last = S.settings.lastBackupAt;
@@ -590,26 +531,7 @@
   // ───────────────────────── 화면: 집계 ─────────────────────────
   function viewReport(k) {
     k = k || ym(today());
-    const logs = myLogs().filter((l) => ym(l.date) === k);
-    const sites = mySites();
-    // 현장별
-    const bySite = sites.map((s) => {
-      const ls = logs.filter((l) => l.siteId === s.id);
-      return { s, income: sum(ls, logIncome), labor: sum(ls, logLabor), exp: sum(ls, logExpense), days: ls.length };
-    }).filter((r) => r.days > 0);
-    const tot = { income: sum(bySite, (r) => r.income), labor: sum(bySite, (r) => r.labor), exp: sum(bySite, (r) => r.exp) };
-    // 근로자별
-    const byWorker = {};
-    for (const l of logs) for (const a of l.attendance || []) {
-      const w = (byWorker[a.workerId] = byWorker[a.workerId] || { id: a.workerId, days: 0, wage: 0, dates: [], sites: new Set() });
-      w.days++; w.wage += Number(a.wage) || 0; w.dates.push(l.date); w.sites.add(siteName(l.siteId));
-    }
-    const workers = Object.values(byWorker).sort((a, b) => workerName(a.id).localeCompare(workerName(b.id), 'ko'));
-    // 증빙
-    const issues = proofIssuesForMonth(k);
-    const expenses = logs.flatMap((l) => (l.expenses || []).map((e) => ({ l, e })));
-    const taxPending = expenses.filter(({ e }) => e.proof === 'tax-pending');
-    const invoiceMissing = logs.flatMap((l) => (l.income || []).filter((i) => !i.taxInvoice && Number(i.amount) > 0).map((i) => ({ l, i })));
+    const { bySite, tot, workers, issues, expenses, taxPending, invoiceMissing } = CORE.monthReport(ctx(), k);
 
     return `
       <h1>월별 집계</h1>
@@ -734,9 +656,16 @@
       </div>`).join('')}
       <button class="btn block ghost" data-action="add-company">+ 사업체 추가</button>
 
+      <h2>데이터 저장 위치</h2>
+      <div class="card">
+        ${db.mode === 'file'
+          ? `<div class="title">📁 파일 모드</div><div class="small">이 컴퓨터의 <code>${esc(db.dataDir)}</code> 폴더에 저장됩니다. 클로드·CLI가 같은 파일을 읽고 씁니다. 백업은 이 폴더를 복사하면 됩니다.</div>`
+          : `<div class="title">📱 이 기기 모드</div><div class="small">이 기기의 브라우저 안에만 저장됩니다. 회사 노트북의 파일 모드로 옮기려면 아래 "전체 백업"을 내려받아 노트북에서 불러오세요.</div>`}
+      </div>
+
       <h2>데이터 백업</h2>
       <div class="card stack">
-        <div class="muted small">모든 데이터는 이 기기의 브라우저 안에만 저장됩니다. 기기를 바꾸거나 브라우저 데이터를 지우면 사라지므로 정기적으로 백업 파일을 내려받아 보관하세요.</div>
+        <div class="muted small">${db.mode === 'file' ? '백업 파일은 다른 기기로 옮기거나 보관용으로 쓸 수 있습니다.' : '기기를 바꾸거나 브라우저 데이터를 지우면 사라지므로 정기적으로 백업 파일을 내려받아 보관하세요.'}</div>
         <button class="btn block" data-action="backup">전체 백업 내려받기 (영수증 사진 포함)</button>
         <label class="btn block">백업 파일 불러오기<input type="file" accept="application/json" data-action="restore" style="display:none"></label>
         <button class="btn block danger" data-action="wipe">모든 데이터 삭제</button>
@@ -803,9 +732,7 @@
     a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  function toCSV(rows) {
-    return '﻿' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-  }
+  const toCSV = (rows) => CORE.toCSV(rows);
 
   async function handleAction(action, el) {
     const r = route();
@@ -909,61 +836,10 @@
         D.attendance = src.attendance.filter((a) => S.workers.some((w) => w.id === a.workerId)).map((a) => ({ workerId: a.workerId, wage: a.wage }));
         render(); toast(`${dateLabel(src.date)} ${siteName(src.siteId)} 인원 ${D.attendance.length}명을 불러왔습니다`); break;
       }
-      case 'csv-attendance': {
-        const k = el.dataset.k;
-        const n = lastDayOf(k);
-        const logs = myLogs().filter((l) => ym(l.date) === k);
-        const head = ['사업체', '귀속월', '이름', '생년월일'];
-        for (let d = 1; d <= n; d++) head.push(String(d));
-        head.push('근무일수', '임금합계');
-        const rows = [head];
-        const by = {};
-        for (const l of logs) for (const a of l.attendance || []) {
-          const w = (by[a.workerId] = by[a.workerId] || { days: {}, wage: 0 });
-          w.days[Number(l.date.slice(8))] = true; w.wage += Number(a.wage) || 0;
-        }
-        for (const [wid, w] of Object.entries(by)) {
-          const wk = S.workers.find((x) => x.id === wid) || {};
-          const r = [company().name, k, wk.name || '(삭제됨)', wk.birth || ''];
-          for (let d = 1; d <= n; d++) r.push(w.days[d] ? 'O' : '');
-          r.push(Object.keys(w.days).length, w.wage);
-          rows.push(r);
-        }
-        downloadText(`출근부_${company().name}_${k}.csv`, toCSV(rows)); break;
-      }
-
-      case 'csv-workers': {
-        const k = el.dataset.k;
-        const logs = myLogs().filter((l) => ym(l.date) === k);
-        const rows = [['사업체', '귀속월', '이름', '생년월일', '연락처', '현장', '근무일수', '근무일', '임금합계']];
-        const by = {};
-        for (const l of logs) for (const a of l.attendance || []) {
-          const key = a.workerId + '|' + l.siteId;
-          const w = (by[key] = by[key] || { wid: a.workerId, sid: l.siteId, days: 0, wage: 0, dates: [] });
-          w.days++; w.wage += Number(a.wage) || 0; w.dates.push(l.date.slice(8));
-        }
-        for (const w of Object.values(by)) {
-          const wk = S.workers.find((x) => x.id === w.wid) || {};
-          rows.push([company().name, k, wk.name || '(삭제됨)', wk.birth || '', wk.phone || '', siteName(w.sid), w.days, w.dates.sort().join(' '), w.wage]);
-        }
-        downloadText(`근로내역_${company().name}_${k}.csv`, toCSV(rows)); break;
-      }
-      case 'csv-expenses': {
-        const k = el.dataset.k;
-        const rows = [['사업체', '날짜', '현장', '분류', '거래처', '금액', '증빙종류', '적격증빙', '영수증사진', '메모']];
-        for (const l of myLogs().filter((x) => ym(x.date) === k)) for (const e of l.expenses || []) {
-          rows.push([company().name, l.date, siteName(l.siteId), e.category, e.vendor, e.amount, RULES.PROOF_LABEL[e.proof] || '', RULES.QUALIFIED.includes(e.proof) ? 'O' : 'X', e.receiptId ? 'O' : 'X', e.memo]);
-        }
-        downloadText(`지출내역_${company().name}_${k}.csv`, toCSV(rows)); break;
-      }
-      case 'csv-income': {
-        const k = el.dataset.k;
-        const rows = [['사업체', '날짜', '현장', '구분', '금액', '세금계산서', '메모']];
-        for (const l of myLogs().filter((x) => ym(x.date) === k)) for (const i of l.income || []) {
-          rows.push([company().name, l.date, siteName(l.siteId), i.type, i.amount, i.taxInvoice ? 'O' : 'X', i.memo]);
-        }
-        downloadText(`매출수금_${company().name}_${k}.csv`, toCSV(rows)); break;
-      }
+      case 'csv-attendance': downloadText(`출근부_${company().name}_${el.dataset.k}.csv`, toCSV(CORE.csvAttendance(ctx(), el.dataset.k))); break;
+      case 'csv-workers': downloadText(`근로내역_${company().name}_${el.dataset.k}.csv`, toCSV(CORE.csvWorkers(ctx(), el.dataset.k))); break;
+      case 'csv-expenses': downloadText(`지출내역_${company().name}_${el.dataset.k}.csv`, toCSV(CORE.csvExpenses(ctx(), el.dataset.k))); break;
+      case 'csv-income': downloadText(`매출수금_${company().name}_${el.dataset.k}.csv`, toCSV(CORE.csvIncome(ctx(), el.dataset.k))); break;
 
       case 'add-company': {
         S.settings.companies.push({ id: uid(), name: `사업체 ${S.settings.companies.length + 1}`, type: 'individual', bizNo: '', note: '' });

@@ -41,17 +41,56 @@ GitHub Pages로 배포되어 있으며, `main` 브랜치에 푸시하면 1~2분 
 설치 후에는 홈 화면의 "관리장부" 아이콘으로 열면 되고, 한 번 연 뒤에는 신호가 약한 현장에서도 열립니다.
 **데이터는 설치한 그 휴대폰에만 저장**되므로, 어머니 휴대폰 한 대에서 입력하고 설정 › 전체 백업을 주기적으로 내려받아 두세요.
 
-## 실행 방법
+## 두 가지 저장 모드
 
-정적 파일이라 아무 웹서버에서나 동작합니다. 로컬 확인:
+| 모드 | 언제 | 데이터 위치 |
+|---|---|---|
+| **이 기기 모드** | GitHub Pages 주소를 휴대폰에서 열 때 | 그 휴대폰 브라우저 안 (IndexedDB) |
+| **파일 모드** | 노트북에서 `node server.mjs` 로 띄워 열 때 | 이 폴더의 `data/` (JSON 파일 + 사진) |
+
+파일 모드에서는 **클로드와 CLI가 같은 `data/` 를 읽고 쓰므로**, 음성으로 불러준 내용을 클로드가 기록하면 화면에 바로 보입니다.
+설정 화면 상단에 현재 모드가 표시됩니다.
+
+## 회사 노트북으로 옮기기 (음성 기록 운영)
+
+1. 노트북에 **Node.js**(LTS)와 **Claude Code**(또는 Claude 데스크톱 앱의 Code 탭)를 설치합니다.
+2. 이 저장소를 내려받습니다.
+   ```bash
+   git clone https://github.com/hyosigjo/construction-ledger.git
+   cd construction-ledger
+   ```
+3. 휴대폰에서 쓰던 기록이 있으면 휴대폰 앱의 **설정 › 전체 백업 내려받기**로 받은 JSON 파일을 노트북에 옮긴 뒤 가져옵니다.
+   ```bash
+   node cli.mjs import ~/Downloads/현장관리장부_백업_2026-11-30.json
+   ```
+4. 화면 서버를 띄웁니다. (이 터미널은 켜 둡니다)
+   ```bash
+   node server.mjs
+   ```
+   브라우저에서 http://localhost:8787 을 엽니다. 설정 화면에 "📁 파일 모드"가 보이면 됩니다.
+5. 같은 폴더에서 Claude Code를 엽니다. 폴더의 `CLAUDE.md` 와 `.claude/skills/daily-log` 를 자동으로 읽어, "오늘 호미건축 ○○현장 김철수 박영희 나왔고 자재 15만 원 카드" 같은 말을 `node cli.mjs log add ...` 로 기록합니다. 음성 입력은 운영체제의 받아쓰기(맥: fn 키 두 번, 윈도우: Win+H)를 Claude 입력창에서 쓰면 됩니다.
+6. 월말에는 `node cli.mjs report --company 호미건축 --month 2026-11 --out ./세무사전달/호미건축_2026-11` 로 CSV 4종과 영수증 사진 폴더를 만들어 세무사에게 보냅니다.
+
+`data/` 는 `.gitignore` 로 제외되어 있어 GitHub에 올라가지 않습니다. 노트북의 `data/` 폴더를 주기적으로 복사(외장 디스크·클라우드 드라이브)해 두세요.
+
+## CLI (클로드·터미널용)
+
+`node cli.mjs help` 로 전체 명령을 볼 수 있습니다. 주요 명령:
 
 ```bash
-node .claude/serve.mjs "$(pwd)" 8787
+node cli.mjs log add --company 호미건축 --site "빌라" --attend "김철수,박영희:200000" --expense "자재|대한건재|150000|card|철근"
+node cli.mjs log show --company 호미건축 --date today
+node cli.mjs deadlines --days 45
+node cli.mjs report --company KL건설 --month 2026-11 --out ./세무사전달/KL건설_2026-11
 ```
 
-브라우저에서 `http://localhost:8787` 을 엽니다. (Claude Code 앱에서는 미리보기 설정 `construction-app`으로 바로 열립니다.)
+## 실행 방법
 
-휴대폰에서 쓰려면 이 폴더를 GitHub Pages, Vercel, Netlify 등 정적 호스팅에 올리면 됩니다. 별도 서버·DB가 없습니다.
+```bash
+node server.mjs
+```
+
+브라우저에서 `http://localhost:8787` 을 엽니다(파일 모드). 정적 호스팅(GitHub Pages)에 올리면 서버 없이 이 기기 모드로 동작합니다.
 
 ## 데이터 저장 위치와 주의점
 
@@ -84,13 +123,19 @@ node .claude/serve.mjs "$(pwd)" 8787
 
 ```
 index.html        화면 틀, 하단 메뉴
-css/style.css     휴대폰 우선 스타일 (다크모드 포함)
-js/db.js          IndexedDB 저장 계층
+css/style.css     휴대폰 우선 스타일 (다크모드·인쇄 포함)
+js/db.js          저장 계층 (파일 모드 /api ↔ 브라우저 IndexedDB 자동 전환)
 js/rules.js       신고 기한·증빙 규칙 (여기만 고치면 규칙 변경)
+js/core.js        기한 계산·월 집계·CSV (앱과 CLI가 공유)
 js/zip.js         영수증 묶음용 ZIP 생성기 (의존성 없음)
 js/app.js         화면·동작 전체
-manifest.json     홈 화면 추가용
-.claude/          개발용 미리보기 서버 설정
+server.mjs        로컬 화면 서버 + data/ 저장 API
+cli.mjs           클로드·터미널용 기록/조회 명령
+lib/store.mjs     data/ 파일 저장소 (서버·CLI 공용)
+data/             실제 데이터 (git 제외)
+CLAUDE.md         노트북의 클로드가 읽는 작업 지침
+.claude/skills/   음성 기록 스킬
+manifest.json, sw.js   홈 화면 설치·오프라인
 ```
 
 ## 다음 단계 후보
