@@ -111,6 +111,10 @@
         out.push({ key: `${c.id}:${r.id}:${y}`, title: r.title, agency: r.agency, due, desc: r.desc || '', applies: true, kind: 'yearly' });
       }
     }
+    // 법인 등기 (임기 만료 → 2주 내 등기). 지난 것도 완료 전까지는 가장 최근 1건을 계속 표시
+    const corp = RULES.corporateTasks(c, toYMD_).map((t) => ({ key: `${c.id}:${t.id}`, title: t.title, agency: t.agency, due: t.due, desc: t.desc, applies: true, kind: 'corp', sticky: true }));
+    const pastOpen = corp.filter((t) => t.due < fromYMD && !isDone(t.key));
+    for (const t of corp) if (t.due >= fromYMD || t === pastOpen[pastOpen.length - 1]) out.push(t);
     // 공사별
     for (const s of mySites()) {
       for (const t of RULES.siteTasks(s)) {
@@ -123,7 +127,7 @@
       const wd = new Date(d.due + 'T00:00:00').getDay();
       if (wd === 6 || wd === 0) { d.origDue = d.due; d.due = addDays(d.due, wd === 6 ? 2 : 1); d.shifted = true; }
     }
-    return out.filter((d) => d.due >= fromYMD && d.due <= toYMD_)
+    return out.filter((d) => (d.sticky && d.due < fromYMD) || (d.due >= fromYMD && d.due <= toYMD_))
       .map((d) => Object.assign(d, { done: isDone(d.key) || null, dday: daysUntil(d.due) }))
       .sort((a, b) => a.due.localeCompare(b.due));
   }
@@ -687,7 +691,7 @@
             <div class="body">
               <div class="title">${esc(d.title)}${d.sub ? ` <span class="muted small">· ${esc(d.sub)}</span>` : ''}
                 ${!d.applies ? ' <span class="badge muted">해당 없음</span>' : ''}</div>
-              <div class="meta">${esc(d.agency)} · ${dateLabel(d.due)}${d.shifted ? ' <span class="badge muted">주말→영업일</span>' : ''} ${!d.done && d.applies ? ddayBadge(d.dday) : ''}</div>
+              <div class="meta">${esc(d.agency)} · ${d.due.slice(0, 4)}년 ${dateLabel(d.due)}${d.shifted ? ' <span class="badge muted">주말→영업일</span>' : ''} ${!d.done && d.applies ? ddayBadge(d.dday) : ''}</div>
               ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ''}
               ${d.done ? doneProofRow(d.key, d.done) : ''}
             </div>
@@ -721,6 +725,11 @@
             <option value="corporate" ${c.type === 'corporate' ? 'selected' : ''}>법인</option></select></label>
           <label class="field"><span>사업자등록번호</span><input type="text" inputmode="numeric" data-setting="companies.${i}.bizNo" value="${esc(c.bizNo)}"></label>
         </div>
+        ${c.type === 'corporate' ? `<div class="inline">
+          <label class="field"><span>최근 임원 등기일 (설립일 또는 마지막 중임등기일)</span><input type="date" data-setting="companies.${i}.officerRegDate" value="${esc(c.officerRegDate || '')}"></label>
+          <label class="field"><span>임원 임기 (년, 보통 3)</span><input type="number" inputmode="numeric" min="1" max="10" data-setting="companies.${i}.officerTerm" value="${esc(c.officerTerm || 3)}"></label>
+        </div>
+        <div class="notice" style="margin-bottom:12px">이사·감사 임기가 끝나면 2주 안에 중임(변경)등기를 해야 하며, 빠지면 대표이사 개인에게 과태료가 나옵니다. 등기부등본의 임원 '취임일/중임일' 중 가장 최근 날짜를 넣으세요. 등기를 마치면 이 날짜를 갱신하세요.</div>` : ''}
         <label class="field"><span>메모 (업종, 세무사 연락처 등)</span><input type="text" data-setting="companies.${i}.note" value="${esc(c.note)}"></label>
       </div>`).join('')}
       <button class="btn block ghost" data-action="add-company">+ 사업체 추가</button>
@@ -1050,7 +1059,7 @@
       setPath(D, el.dataset.bind, bindValue(el));
       afterBind(el.dataset.bind);
     }
-    if (el.dataset.setting) { setPath(S.settings, el.dataset.setting, el.value); saveSettings().then(renderCompanySelect); }
+    if (el.dataset.setting) { setPath(S.settings, el.dataset.setting, el.value); saveSettings().then(() => /\.type$|officerRegDate|officerTerm/.test(el.dataset.setting) ? render() : renderCompanySelect()); }
     if (el.id === 'companySelect') { S.settings.activeCompanyId = el.value; D = null; saveSettings().then(render); }
   });
   document.addEventListener('input', (e) => {

@@ -45,6 +45,7 @@ const RULES = {
     if (companyType === 'corporate') {
       return common.concat([
         { id: 'vat-q1', title: '부가가치세 신고·납부 (2기 확정)', agency: '홈택스', month: 1, day: 25 },
+        { id: 'agm', title: '정기주주총회 개최·의사록 작성', agency: '회사 내부 (결산 후 3개월 내)', month: 3, day: 31, desc: '12월 결산 법인 기준. 임원 선임·중임이 있으면 주총 후 2주 내 등기.' },
         { id: 'corp-tax', title: '법인세 신고·납부 (12월 결산)', agency: '홈택스', month: 3, day: 31 },
         { id: 'vat-q2', title: '부가가치세 신고·납부 (1기 예정)', agency: '홈택스', month: 4, day: 25 },
         { id: 'vat-q3', title: '부가가치세 신고·납부 (1기 확정)', agency: '홈택스', month: 7, day: 25 },
@@ -58,6 +59,26 @@ const RULES = {
       { id: 'vat-h1', title: '부가가치세 신고·납부 (1기 확정)', agency: '홈택스', month: 7, day: 25 },
       { id: 'vat-h2-pre', title: '부가가치세 예정고지 납부', agency: '홈택스', month: 10, day: 25 },
     ]);
+  },
+
+  // 법인 전용 — 임원 임기 만료 시 변경(중임)등기. 설정의 '최근 임원 등기일'과 '임기'로 계산.
+  corporateTasks(company, toYMD_) {
+    const out = [];
+    if (company.type !== 'corporate' || !company.officerRegDate) return out;
+    const term = Number(company.officerTerm) || 3;
+    for (let n = 1; n <= 20; n++) {
+      const expiry = addYears(company.officerRegDate, term * n);
+      if (expiry > toYMD_) break;
+      out.push({
+        id: `officer-reg:${expiry}`,
+        title: '임원 변경(중임)등기',
+        agency: '관할 등기소 · 인터넷등기소(iros.go.kr)',
+        due: addDays(expiry, 14),
+        desc: `이사·감사 임기 만료일(${expiry}) 후 2주 이내 중임 또는 변경등기. 해태 시 대표이사 개인에게 과태료(상법 제635조, 최대 500만 원). 마지막 등기 후 5년간 등기가 없으면 해산간주 대상이 됩니다. 등기 완료 후 설정에서 '최근 임원 등기일'을 갱신하세요.`,
+        sticky: true, // 오래 지났어도 완료 전까지 계속 표시
+      });
+    }
+    return out;
   },
 
   // 공사(현장) 등록 시 자동으로 생기는 공사별 할 일
@@ -137,6 +158,13 @@ const RULES = {
   INCOME_TYPES: ['기성금', '선급금', '잔금', '기타'],
 };
 
+function addYears(ymd, n) {
+  const d = new Date(ymd + 'T00:00:00');
+  const m = d.getMonth(), day = d.getDate();
+  d.setFullYear(d.getFullYear() + n);
+  if (d.getMonth() !== m) d.setDate(0); // 2/29 → 2/28
+  return toYMD(d);
+}
 function addDays(ymd, n) {
   const d = new Date(ymd + 'T00:00:00');
   d.setDate(d.getDate() + n);
@@ -149,4 +177,5 @@ function toYMD(d) {
 
 window.RULES = RULES;
 window.addDays = addDays;
+window.addYears = addYears;
 window.toYMD = toYMD;
