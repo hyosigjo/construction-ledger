@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "construction-app",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [".claude/serve.mjs", "/Users/mktjosh/Desktop/건설업 관리", "8787"],
+      "port": 8787
+    }
+  ]
+}

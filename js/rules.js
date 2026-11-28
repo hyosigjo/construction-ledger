@@ -1,0 +1,149 @@
+// 신고 기한 · 증빙 규칙
+// 주의: 아래 기한은 일반적인 기준입니다. 실제 적용 전 세무사·노무사 또는 각 기관 안내로 확인하세요.
+// 설정 화면에서 사업자 형태(개인/법인)에 따라 일부 항목이 달라집니다.
+
+const RULES = {
+  // 매월 반복 — "전월 분"에 대한 신고가 이번 달에 마감됩니다.
+  monthly: [
+    {
+      id: 'withholding',
+      title: '원천세 신고·납부',
+      agency: '홈택스 (국세청)',
+      day: 10,
+      desc: '전월에 지급한 일용근로소득 등 원천세. 반기납부 승인 사업자는 1월·7월 10일만 신고.',
+      needsWorkers: true,
+    },
+    {
+      id: 'emp-report',
+      title: '근로내용확인신고',
+      agency: '고용·산재보험 토탈서비스 (근로복지공단)',
+      day: 15,
+      desc: '전월 일용근로자별 근무일수·임금 신고. 미신고·지연 시 근로자 1인당 과태료.',
+      needsWorkers: true,
+    },
+    {
+      id: 'retire-fund',
+      title: '퇴직공제부금 신고·납부',
+      agency: '건설근로자공제회',
+      day: 15,
+      desc: '퇴직공제 가입 공사의 전월 근로일수 신고 및 공제부금 납부.',
+      needsRetireSite: true,
+    },
+    {
+      id: 'daily-pay',
+      title: '일용근로소득 지급명세서 제출',
+      agency: '홈택스 (국세청)',
+      day: 'last',
+      desc: '전월 지급분 지급명세서. 미제출·지연 시 지급액의 0.25%(지연 0.125%) 가산세.',
+      needsWorkers: true,
+    },
+  ],
+
+  // 연간 고정 기한 — 사업자 형태별
+  yearly(companyType) {
+    const common = [];
+    if (companyType === 'corporate') {
+      return common.concat([
+        { id: 'vat-q1', title: '부가가치세 신고·납부 (2기 확정)', agency: '홈택스', month: 1, day: 25 },
+        { id: 'corp-tax', title: '법인세 신고·납부 (12월 결산)', agency: '홈택스', month: 3, day: 31 },
+        { id: 'vat-q2', title: '부가가치세 신고·납부 (1기 예정)', agency: '홈택스', month: 4, day: 25 },
+        { id: 'vat-q3', title: '부가가치세 신고·납부 (1기 확정)', agency: '홈택스', month: 7, day: 25 },
+        { id: 'vat-q4', title: '부가가치세 신고·납부 (2기 예정)', agency: '홈택스', month: 10, day: 25 },
+      ]);
+    }
+    return common.concat([
+      { id: 'vat-h2', title: '부가가치세 신고·납부 (2기 확정)', agency: '홈택스', month: 1, day: 25 },
+      { id: 'vat-h1-pre', title: '부가가치세 예정고지 납부', agency: '홈택스', month: 4, day: 25 },
+      { id: 'income-tax', title: '종합소득세 신고·납부', agency: '홈택스', month: 5, day: 31 },
+      { id: 'vat-h1', title: '부가가치세 신고·납부 (1기 확정)', agency: '홈택스', month: 7, day: 25 },
+      { id: 'vat-h2-pre', title: '부가가치세 예정고지 납부', agency: '홈택스', month: 10, day: 25 },
+    ]);
+  },
+
+  // 공사(현장) 등록 시 자동으로 생기는 공사별 할 일
+  siteTasks(site) {
+    const tasks = [];
+    const start = site.startDate || site.contractDate;
+    const contract = site.contractDate || site.startDate;
+    if (start) {
+      tasks.push({
+        id: 'insure-start',
+        title: '산재·고용보험 보험관계 성립신고',
+        agency: '근로복지공단',
+        due: addDays(start, 14),
+        desc: '공사 착공일로부터 14일 이내. 공사별로 따로 신고.',
+      });
+    }
+    if (contract) {
+      const amt = Number(site.contractAmount || 0);
+      tasks.push({
+        id: 'kiscon',
+        title: '건설공사대장 통보 (KISCON)',
+        agency: '건설산업지식정보시스템',
+        due: addDays(contract, 30),
+        desc: '도급계약 체결 후 30일 이내. 도급 1억 원 이상(하도급 4천만 원 이상) 공사가 대상.',
+        optional: amt > 0 && amt < 100000000,
+      });
+    }
+    if (site.retirementFund && start) {
+      tasks.push({
+        id: 'retire-join',
+        title: '퇴직공제 가입 신고',
+        agency: '건설근로자공제회',
+        due: addDays(start, 14),
+        desc: '퇴직공제 대상 공사는 착공 후 14일 이내 가입 신고.',
+      });
+    }
+    if (site.endDate) {
+      tasks.push({
+        id: 'insure-end',
+        title: '보험관계 소멸·확정 정산',
+        agency: '근로복지공단',
+        due: addDays(site.endDate, 14),
+        desc: '공사 종료 후 14일 이내 소멸신고, 확정보험료 정산.',
+      });
+    }
+    return tasks;
+  },
+
+  // 지출 증빙 판정
+  PROOF_LABEL: {
+    tax: '세금계산서',
+    card: '카드',
+    cash: '현금영수증',
+    simple: '간이영수증',
+    none: '증빙 없음',
+  },
+  QUALIFIED: ['tax', 'card', 'cash'],
+  PROOF_THRESHOLD: 30000,
+  checkExpense(exp) {
+    const amt = Number(exp.amount || 0);
+    const issues = [];
+    if (!exp.proof || exp.proof === 'none') {
+      issues.push({ level: 'bad', text: '증빙 없음 — 비용 인정 불가 위험' });
+    } else if (!RULES.QUALIFIED.includes(exp.proof) && amt > RULES.PROOF_THRESHOLD) {
+      issues.push({ level: 'bad', text: '3만 원 초과 간이영수증 — 적격증빙 미수취 가산세 2%' });
+    }
+    if (!exp.receiptId) {
+      issues.push({ level: 'warn', text: '영수증 사진 없음' });
+    }
+    return issues;
+  },
+
+  EXPENSE_CATEGORIES: ['자재', '장비·임차', '외주·용역', '식대', '유류·교통', '소모품', '안전·보호구', '기타'],
+  INCOME_TYPES: ['기성금', '선급금', '잔금', '기타'],
+};
+
+function addDays(ymd, n) {
+  const d = new Date(ymd + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return toYMD(d);
+}
+function toYMD(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+window.RULES = RULES;
+window.addDays = addDays;
+window.toYMD = toYMD;
