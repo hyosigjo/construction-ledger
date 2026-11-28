@@ -229,7 +229,7 @@
         <div class="stat"><div class="label">인건비</div><div class="value num">${won(labor)}</div></div>
         <div class="stat"><div class="label">지출</div><div class="value num">${won(exp)}</div></div>
         <div class="stat"><div class="label">증빙 문제</div><div class="value">${bad ? `<span class="badge bad">${bad}건 미비</span>` : `<span class="badge ok">이상 없음</span>`}
-          ${issues.length - bad > 0 ? `<div class="muted small">사진 없음 ${issues.length - bad}건</div>` : ''}</div></div>
+          ${issues.length - bad > 0 ? `<div class="muted small">확인 필요 ${issues.length - bad}건</div>` : ''}</div></div>
       </div>
     `;
   }
@@ -333,7 +333,10 @@
             ${on ? `<input type="number" inputmode="numeric" data-bind="attendance.${idx}.wage" data-type="number" value="${D.attendance[idx].wage}" placeholder="일당">` : `<span class="muted small right">${won(w.dailyWage)}</span>`}
           </div>`;
         }).join('')}
-        <button class="btn block ghost" style="margin-top:10px" data-action="quick-worker">+ 근로자 바로 추가</button>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn ghost" data-action="copy-attendance">↩ 최근 일지 인원 불러오기</button>
+          <button class="btn ghost" data-action="quick-worker">+ 근로자 바로 추가</button>
+        </div>
       </div>
 
       <h2>지출 <span class="sub" id="sumExp">${won(logExpense(D))}</span></h2>
@@ -551,6 +554,8 @@
     // 증빙
     const issues = proofIssuesForMonth(k);
     const expenses = logs.flatMap((l) => (l.expenses || []).map((e) => ({ l, e })));
+    const taxPending = expenses.filter(({ e }) => e.proof === 'tax-pending');
+    const invoiceMissing = logs.flatMap((l) => (l.income || []).filter((i) => !i.taxInvoice && Number(i.amount) > 0).map((i) => ({ l, i })));
 
     return `
       <h1>월별 집계</h1>
@@ -570,7 +575,8 @@
         ${workers.length === 0 ? '<div class="empty">출근 기록이 없습니다.</div>' : `
         <table><thead><tr><th>이름</th><th class="num">일수</th><th class="num">임금(원)</th><th>현장</th></tr></thead>
         <tbody>${workers.map((w) => `<tr><td>${esc(workerName(w.id))}</td><td class="num">${w.days}</td><td class="num">${num(w.wage)}</td><td class="small" style="white-space:normal">${esc([...w.sites].join(', '))}</td></tr>`).join('')}</tbody></table>
-        <button class="btn block" style="margin-top:12px" data-action="csv-workers" data-k="${k}">근로자 근무내역 엑셀(CSV) 내려받기</button>`}
+        <button class="btn block" style="margin-top:12px" data-action="csv-workers" data-k="${k}">근로자 근무내역 엑셀(CSV) 내려받기</button>
+        <button class="btn block" style="margin-top:8px" data-action="csv-attendance" data-k="${k}">월 출근부 (근로자 × 날짜) 내려받기</button>`}
       </div>
 
       <h2>증빙 점검 <span class="sub">${issues.length ? `${issues.length}건 확인 필요` : '이상 없음'}</span></h2>
@@ -581,6 +587,17 @@
             <div class="meta">${esc(siteName(log.siteId))} · ${RULES.PROOF_LABEL[exp.proof] || '증빙 없음'}</div>
             <div style="margin-top:4px">${is.map((x) => `<span class="badge ${x.level}">${x.text}</span> `).join('')}</div></div>
         </a>`).join('')}</div>`}
+      </div>
+
+      <h2>세금계산서 확인 <span class="sub">${taxPending.length + invoiceMissing.length ? `${taxPending.length + invoiceMissing.length}건` : '이상 없음'}</span></h2>
+      <div class="card">
+        ${taxPending.length === 0 && invoiceMissing.length === 0 ? '<div class="empty">받을 세금계산서와 발행할 세금계산서가 모두 처리되었습니다.</div>' : ''}
+        ${taxPending.length ? `<div class="muted small" style="margin-bottom:6px">받아야 할 세금계산서 (매입)</div><div class="list">
+          ${taxPending.map(({ l, e }) => `<a class="item" href="#/log/${l.id}" style="color:inherit"><div class="body"><div class="title">${esc(e.vendor || e.category)} <span class="num">${won(e.amount)}</span></div><div class="meta">${dateLabel(l.date)} · ${esc(siteName(l.siteId))}</div></div><span class="badge warn">수취 대기</span></a>`).join('')}
+        </div>` : ''}
+        ${invoiceMissing.length ? `<div class="muted small" style="margin:12px 0 6px">발행하지 않은 세금계산서 (매출)</div><div class="list">
+          ${invoiceMissing.map(({ l, i }) => `<a class="item" href="#/log/${l.id}" style="color:inherit"><div class="body"><div class="title">${esc(i.type)} <span class="num">${won(i.amount)}</span></div><div class="meta">${dateLabel(l.date)} · ${esc(siteName(l.siteId))}${i.memo ? ' · ' + esc(i.memo) : ''}</div></div><span class="badge warn">미발행</span></a>`).join('')}
+        </div>` : ''}
       </div>
 
       <h2>지출 내역 <span class="sub">${expenses.length}건</span></h2>
@@ -601,6 +618,11 @@
     for (const d of dl) (groups[ym(d.due)] = groups[ym(d.due)] || []).push(d);
     return `
       <h1>신고 기한</h1>
+      <div class="card stack">
+        <div class="small">휴대폰 캘린더에 넣어두면 앱을 열지 않아도 7일 전·하루 전에 알림이 옵니다. 파일을 열면 캘린더 앱이 추가 여부를 묻습니다.</div>
+        <button class="btn block primary" data-action="ics-deadlines">📅 신고 기한 12개월치 캘린더에 넣기</button>
+        <button class="btn block" data-action="ics-daily">⏰ 매일 저녁 6시 "일지 작성" 알림 넣기</button>
+      </div>
       <div class="notice" style="margin-bottom:12px">${esc(company().name)} (${company().type === 'corporate' ? '법인' : '개인'}사업자) 기준입니다. 기한은 일반 기준이며, 실제 적용은 세무사·노무사와 확인하세요. 설정에서 사업자 형태를 바꿀 수 있습니다.</div>
       ${Object.keys(groups).sort().map((k) => `
         <h2>${ymLabel(k)}</h2>
@@ -662,6 +684,47 @@
   async function persistDone(key, on) {
     if (on) { const rec = { id: key, doneAt: new Date().toISOString() }; await db.put('done', rec); S.done = S.done.filter((d) => d.id !== key).concat(rec); }
     else { await db.del('done', key); S.done = S.done.filter((d) => d.id !== key); }
+  }
+
+  // ── 캘린더(.ics) 생성 ──
+  function icsEscape(t) { return String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); }
+  function icsFold(line) { const out = []; let i = 0; while (i < line.length) { out.push((i ? ' ' : '') + line.slice(i, i + 70)); i += 70; } return out.join('\r\n'); }
+  function icsWrap(events, name) {
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//현장 관리장부//KO', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', `X-WR-CALNAME:${icsEscape(name)}`];
+    for (const e of events) {
+      lines.push('BEGIN:VEVENT', `UID:${e.uid}@ledger`, `DTSTAMP:${stamp}`);
+      if (e.allDay) lines.push(`DTSTART;VALUE=DATE:${e.date.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(e.date, 1).replace(/-/g, '')}`);
+      else lines.push(`DTSTART:${e.date.replace(/-/g, '')}T${e.time}00`, `DTEND:${e.date.replace(/-/g, '')}T${e.timeEnd}00`);
+      if (e.rrule) lines.push(`RRULE:${e.rrule}`);
+      lines.push(`SUMMARY:${icsEscape(e.summary)}`);
+      if (e.desc) lines.push(`DESCRIPTION:${icsEscape(e.desc)}`);
+      for (const a of e.alarms || []) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(e.summary)}`, `TRIGGER:${a}`, 'END:VALARM');
+      lines.push('END:VEVENT');
+    }
+    lines.push('END:VCALENDAR');
+    return lines.map(icsFold).join('\r\n') + '\r\n';
+  }
+  function icsDeadlines() {
+    const t = today();
+    const c = company();
+    // 12개월치. 월별 항목은 미래 기록이 없어도 모두 포함(알림 목적)
+    const dl = computeDeadlines(t, addDays(t, 365)).filter((d) => !d.done && (d.kind !== 'site' || d.applies));
+    const events = dl.map((d) => ({
+      uid: d.key.replace(/[^\w.-]/g, '_'), allDay: true, date: d.due,
+      summary: `[신고] ${d.title}${d.sub ? ' · ' + d.sub : ''} (${c.name})`,
+      desc: `${d.agency}\n${d.desc || ''}\n\n현장 관리장부에서 생성`,
+      alarms: ['-P6DT15H', '-PT15H'], // 7일 전 09:00, 전날 09:00
+    }));
+    downloadText(`신고기한_${c.name}_${t}.ics`, icsWrap(events, `신고 기한 · ${c.name}`), 'text/calendar');
+    toast(`${events.length}건을 캘린더 파일로 만들었습니다`);
+  }
+  function icsDaily() {
+    const t = today();
+    const ev = [{ uid: 'daily-log-' + cid(), allDay: false, date: t, time: '1800', timeEnd: '1815', rrule: 'FREQ=DAILY',
+      summary: '현장 일지 작성 (현장 관리장부)', desc: '오늘 출근 인원·지출·영수증 사진을 기록하세요.\nhttps://hyosigjo.github.io/construction-ledger/', alarms: ['PT0M'] }];
+    downloadText(`일지알림_${t}.ics`, icsWrap(ev, '현장 일지 알림'), 'text/calendar');
+    toast('매일 알림 캘린더 파일을 만들었습니다');
   }
 
   function downloadText(filename, text, type = 'text/csv') {
@@ -742,6 +805,38 @@
         await db.del('workers', D.id); S.workers = S.workers.filter((w) => w.id !== D.id); D = null; nav('workers'); break;
       }
       case 'toggle-done': await persistDone(el.dataset.key, el.checked); render(); break;
+      case 'ics-deadlines': icsDeadlines(); break;
+      case 'ics-daily': icsDaily(); break;
+
+      case 'copy-attendance': {
+        const cands = myLogs().filter((l) => l.id !== D.id && l.date <= D.date && (l.attendance || []).length);
+        const src = cands.find((l) => l.siteId === D.siteId) || cands[0];
+        if (!src) return toast('불러올 이전 일지가 없습니다');
+        D.attendance = src.attendance.filter((a) => S.workers.some((w) => w.id === a.workerId)).map((a) => ({ workerId: a.workerId, wage: a.wage }));
+        render(); toast(`${dateLabel(src.date)} ${siteName(src.siteId)} 인원 ${D.attendance.length}명을 불러왔습니다`); break;
+      }
+      case 'csv-attendance': {
+        const k = el.dataset.k;
+        const n = lastDayOf(k);
+        const logs = myLogs().filter((l) => ym(l.date) === k);
+        const head = ['사업체', '귀속월', '이름', '생년월일'];
+        for (let d = 1; d <= n; d++) head.push(String(d));
+        head.push('근무일수', '임금합계');
+        const rows = [head];
+        const by = {};
+        for (const l of logs) for (const a of l.attendance || []) {
+          const w = (by[a.workerId] = by[a.workerId] || { days: {}, wage: 0 });
+          w.days[Number(l.date.slice(8))] = true; w.wage += Number(a.wage) || 0;
+        }
+        for (const [wid, w] of Object.entries(by)) {
+          const wk = S.workers.find((x) => x.id === wid) || {};
+          const r = [company().name, k, wk.name || '(삭제됨)', wk.birth || ''];
+          for (let d = 1; d <= n; d++) r.push(w.days[d] ? 'O' : '');
+          r.push(Object.keys(w.days).length, w.wage);
+          rows.push(r);
+        }
+        downloadText(`출근부_${company().name}_${k}.csv`, toCSV(rows)); break;
+      }
 
       case 'csv-workers': {
         const k = el.dataset.k;

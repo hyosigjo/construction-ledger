@@ -109,6 +109,7 @@ const RULES = {
   // 지출 증빙 판정
   PROOF_LABEL: {
     tax: '세금계산서',
+    'tax-pending': '세금계산서 (받을 예정)',
     card: '카드',
     cash: '현금영수증',
     simple: '간이영수증',
@@ -121,6 +122,8 @@ const RULES = {
     const issues = [];
     if (!exp.proof || exp.proof === 'none') {
       issues.push({ level: 'bad', text: '증빙 없음 — 비용 인정 불가 위험' });
+    } else if (exp.proof === 'tax-pending') {
+      issues.push({ level: 'warn', text: '세금계산서 받으면 종류를 "세금계산서"로 바꾸세요' });
     } else if (!RULES.QUALIFIED.includes(exp.proof) && amt > RULES.PROOF_THRESHOLD) {
       issues.push({ level: 'bad', text: '3만 원 초과 간이영수증 — 적격증빙 미수취 가산세 2%' });
     }
