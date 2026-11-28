@@ -118,8 +118,13 @@
           sub: s.name, applies: !t.optional, kind: 'site', siteId: s.id });
       }
     }
+    // 기한이 토·일이면 다음 월요일로 (국세기본법·민법의 기간 말일 공휴일 규정). 공휴일은 수동 확인 필요.
+    for (const d of out) {
+      const wd = new Date(d.due + 'T00:00:00').getDay();
+      if (wd === 6 || wd === 0) { d.origDue = d.due; d.due = addDays(d.due, wd === 6 ? 2 : 1); d.shifted = true; }
+    }
     return out.filter((d) => d.due >= fromYMD && d.due <= toYMD_)
-      .map((d) => Object.assign(d, { done: !!isDone(d.key), dday: daysUntil(d.due) }))
+      .map((d) => Object.assign(d, { done: isDone(d.key) || null, dday: daysUntil(d.due) }))
       .sort((a, b) => a.due.localeCompare(b.due));
   }
 
@@ -196,6 +201,7 @@
     return `
       <h1>${esc(company().name)} <span class="muted small">${dateLabel(t)}</span></h1>
 
+      ${backupNotice()}
       <h2>오늘 일지 <span class="sub">${logsToday.length}/${sites.length} 현장 작성</span></h2>
       <div class="card">
         ${sites.length === 0 ? `<div class="empty">진행 중인 현장이 없습니다.<br><a href="#/site/new">현장 등록하기</a></div>` : ''}
@@ -232,6 +238,36 @@
           ${issues.length - bad > 0 ? `<div class="muted small">확인 필요 ${issues.length - bad}건</div>` : ''}</div></div>
       </div>
     `;
+  }
+
+  // 신고 완료 후 접수증(신고필증) 사진 첨부 — 과태료 이의 제기 시 근거
+  function doneProofRow(key, rec) {
+    return `<div class="row" style="margin-top:8px;gap:8px;justify-content:flex-start">
+      ${rec.receiptId ? `<img class="thumb" data-receipt="${rec.receiptId}" alt="접수증">` : ''}
+      <label class="photo-btn">📎 ${rec.receiptId ? '접수증 변경' : '접수증 사진 보관'}<input type="file" accept="image/*" capture="environment" data-action="done-receipt" data-key="${key}"></label>
+      <span class="muted small">${rec.doneAt ? '완료 ' + rec.doneAt.slice(0, 10) : ''}</span>
+    </div>`;
+  }
+
+  function siteSummary(site) {
+    const logs = myLogs().filter((l) => l.siteId === site.id);
+    const income = sum(logs, logIncome), labor = sum(logs, logLabor), exp = sum(logs, logExpense);
+    const cost = labor + exp, contract = Number(site.contractAmount) || 0;
+    const margin = contract ? Math.round((contract - cost) / contract * 100) : null;
+    const days = logs.length, workerDays = sum(logs, (l) => (l.attendance || []).length);
+    const last = logs[0] ? logs[0].date : null;
+    return { income, labor, exp, cost, contract, margin, days, workerDays, last };
+  }
+
+  function backupNotice() {
+    const total = S.logs.length;
+    if (total < 5) return '';
+    const last = S.settings.lastBackupAt;
+    const age = last ? daysUntil(last) * -1 : null;
+    if (last && age < 30) return '';
+    return `<div class="card" style="border-color:var(--warn);background:var(--warn-bg)"><div class="row">
+      <div><div class="title">백업을 내려받아 두세요</div><div class="small">${last ? `마지막 백업 ${age}일 전` : '아직 한 번도 백업하지 않았습니다'} · 일지 ${total}건은 이 기기에만 있습니다.</div></div>
+      <a class="btn sm" href="#/settings">백업</a></div></div>`;
   }
 
   function ddayBadge(n) {
@@ -428,6 +464,7 @@
             <span>이달 비용 ${won(sum(mlogs, (l) => logLabor(l) + logExpense(l)))}</span>
             <span>누적 수금 ${won(sum(logs, logIncome))}</span>
           </div>
+          ${(() => { const sm = siteSummary(s); return sm.contract ? `<div class="row small muted" style="margin-top:2px"><span>누적 비용 ${won(sm.cost)}</span><span>계약 대비 ${Math.round(sm.cost / sm.contract * 100)}% 사용</span></div>` : ''; })()}
           ${tasks.length ? `<div style="margin-top:6px"><span class="badge warn">신고 할 일 ${tasks.length}건</span></div>` : ''}
         </a>`;
       }).join('')}
@@ -445,8 +482,20 @@
       }
     }
     const tasks = D._new ? [] : RULES.siteTasks(D);
+    const sm = D._new ? null : siteSummary(D);
     return `
       <h1>${D._new ? '현장 등록' : '현장 정보'}</h1>
+      ${sm && sm.days ? `
+      <h2>누적 손익 <span class="sub">일지 ${sm.days}일 · 연인원 ${sm.workerDays}명${sm.last ? ' · 최근 ' + dateLabel(sm.last) : ''}</span></h2>
+      <div class="grid2">
+        <div class="stat"><div class="label">계약금액</div><div class="value num">${won(sm.contract)}</div></div>
+        <div class="stat"><div class="label">누적 수금</div><div class="value num">${won(sm.income)}</div><div class="muted small">미수금 ${won(Math.max(0, sm.contract - sm.income))}</div></div>
+        <div class="stat"><div class="label">누적 비용</div><div class="value num">${won(sm.cost)}</div><div class="muted small">인건비 ${won(sm.labor)} · 지출 ${won(sm.exp)}</div></div>
+        <div class="stat"><div class="label">계약 대비 남는 돈</div><div class="value num" style="color:${sm.contract - sm.cost < 0 ? 'var(--bad)' : 'var(--ok)'}">${won(sm.contract - sm.cost)}</div>
+          <div class="muted small">${sm.margin === null ? '계약금액을 입력하세요' : `이익률 ${sm.margin}%`}</div></div>
+      </div>
+      ${sm.contract && sm.cost > sm.contract * 0.9 ? '<div class="notice" style="margin-top:8px"><span class="badge bad">주의</span> 비용이 계약금액의 90%를 넘었습니다.</div>' : ''}
+      ` : ''}
       <div class="card">
         <label class="field"><span>현장명 *</span><input type="text" data-bind="name" value="${esc(D.name)}" placeholder="예) ○○아파트 외벽 보수"></label>
         <label class="field"><span>발주처 (원도급사)</span><input type="text" data-bind="client" value="${esc(D.client)}"></label>
@@ -467,11 +516,12 @@
 
       ${tasks.length ? `<h2>이 공사의 신고 할 일</h2>
       <div class="card"><div class="list">
-        ${tasks.map((t) => { const key = `${D.id}:${t.id}`; const done = !!isDone(key); return `<div class="item ${done ? 'done' : ''}">
+        ${tasks.map((t) => { const key = `${D.id}:${t.id}`; const rec = isDone(key); const done = !!rec; return `<div class="item ${done ? 'done' : ''}">
           <input type="checkbox" data-action="toggle-done" data-key="${key}" ${done ? 'checked' : ''}>
           <div class="body"><div class="title">${esc(t.title)}${t.optional ? ' <span class="badge muted">대상 확인</span>' : ''}</div>
             <div class="meta">${esc(t.agency)} · 기한 ${dateLabel(t.due)} ${!done ? ddayBadge(daysUntil(t.due)) : ''}</div>
-            <div class="desc">${esc(t.desc)}</div></div>
+            <div class="desc">${esc(t.desc)}</div>
+            ${done ? doneProofRow(key, rec) : ''}</div>
         </div>`; }).join('')}
       </div></div>` : (D._new ? '<div class="notice">저장하면 착공일·계약일 기준으로 산재·고용보험 성립신고, 건설공사대장 통보 등 공사별 신고 기한이 자동으로 생성됩니다.</div>' : '')}
 
@@ -559,7 +609,12 @@
 
     return `
       <h1>월별 집계</h1>
+      <div class="print-only"><strong>${esc(company().name)}</strong> · ${ymLabel(k)} 집계 · 출력일 ${today()}</div>
       ${monthNav(k, 'report')}
+      <div class="btn-row no-print" style="margin:0 0 14px">
+        <button class="btn" data-action="print">🖨 인쇄 · PDF 저장</button>
+        <button class="btn" data-action="zip-receipts" data-k="${k}">🧾 영수증 사진 묶음</button>
+      </div>
 
       <h2>현장별 매출·비용</h2>
       <div class="card table-wrap">
@@ -632,8 +687,9 @@
             <div class="body">
               <div class="title">${esc(d.title)}${d.sub ? ` <span class="muted small">· ${esc(d.sub)}</span>` : ''}
                 ${!d.applies ? ' <span class="badge muted">해당 없음</span>' : ''}</div>
-              <div class="meta">${esc(d.agency)} · ${dateLabel(d.due)} ${!d.done && d.applies ? ddayBadge(d.dday) : ''}</div>
+              <div class="meta">${esc(d.agency)} · ${dateLabel(d.due)}${d.shifted ? ' <span class="badge muted">주말→영업일</span>' : ''} ${!d.done && d.applies ? ddayBadge(d.dday) : ''}</div>
               ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ''}
+              ${d.done ? doneProofRow(d.key, d.done) : ''}
             </div>
           </div>`).join('')}
         </div></div>
@@ -682,8 +738,13 @@
 
   // ───────────────────────── 동작 처리 ─────────────────────────
   async function persistDone(key, on) {
+    const prev = isDone(key);
     if (on) { const rec = { id: key, doneAt: new Date().toISOString() }; await db.put('done', rec); S.done = S.done.filter((d) => d.id !== key).concat(rec); }
-    else { await db.del('done', key); S.done = S.done.filter((d) => d.id !== key); }
+    else {
+      if (prev && prev.receiptId && !confirm('완료를 해제하면 보관한 접수증 사진도 삭제됩니다. 계속할까요?')) return;
+      if (prev && prev.receiptId) await db.del('receipts', prev.receiptId);
+      await db.del('done', key); S.done = S.done.filter((d) => d.id !== key);
+    }
   }
 
   // ── 캘린더(.ics) 생성 ──
@@ -806,6 +867,30 @@
       }
       case 'toggle-done': await persistDone(el.dataset.key, el.checked); render(); break;
       case 'ics-deadlines': icsDeadlines(); break;
+      case 'print': window.print(); break;
+      case 'zip-receipts': {
+        const k = el.dataset.k;
+        const safe = (t) => String(t || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 30);
+        const files = [];
+        for (const l of myLogs().filter((x) => ym(x.date) === k)) for (const e of l.expenses || []) {
+          if (!e.receiptId) continue;
+          const r = await db.get('receipts', e.receiptId);
+          if (!r) continue;
+          files.push({ name: `${l.date}_${safe(siteName(l.siteId))}_${safe(e.vendor || e.category)}_${Number(e.amount) || 0}원.jpg`, blob: r.blob });
+        }
+        if (!files.length) return toast('이 달에 첨부된 영수증 사진이 없습니다');
+        // 지출 내역 CSV도 함께 넣기
+        const rows = [['날짜', '현장', '분류', '거래처', '금액', '증빙종류', '파일명', '메모']];
+        for (const l of myLogs().filter((x) => ym(x.date) === k)) for (const e of l.expenses || []) {
+          rows.push([l.date, siteName(l.siteId), e.category, e.vendor, e.amount, RULES.PROOF_LABEL[e.proof] || '', e.receiptId ? `${l.date}_${safe(siteName(l.siteId))}_${safe(e.vendor || e.category)}_${Number(e.amount) || 0}원.jpg` : '', e.memo]);
+        }
+        files.push({ name: `지출내역_${k}.csv`, blob: new Blob([toCSV(rows)], { type: 'text/csv' }) });
+        toast('묶는 중…');
+        const zip = await makeZip(files);
+        const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = `영수증_${company().name}_${k}.zip`; document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        toast(`영수증 ${files.length - 1}장을 묶었습니다`); break;
+      }
       case 'ics-daily': icsDaily(); break;
 
       case 'copy-attendance': {
@@ -876,6 +961,7 @@
         await saveSettings(); render(); break;
       }
       case 'backup': {
+        S.settings.lastBackupAt = today(); await saveSettings();
         const receipts = await db.all('receipts');
         const enc = await Promise.all(receipts.map((r) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res({ id: r.id, dataUrl: fr.result }); fr.readAsDataURL(r.blob); })));
         const data = { version: 1, exportedAt: new Date().toISOString(), settings: S.settings, sites: S.sites, workers: S.workers, logs: S.logs, done: S.done, receipts: enc };
@@ -899,6 +985,15 @@
       await db.put('receipts', { id, blob, createdAt: new Date().toISOString() });
       D.expenses[Number(el.dataset.idx)].receiptId = id;
       render();
+    } else if (el.dataset.action === 'done-receipt') {
+      const rec = isDone(el.dataset.key);
+      if (!rec) return;
+      const blob = await shrinkImage(file);
+      const id = uid();
+      await db.put('receipts', { id, blob, createdAt: new Date().toISOString() });
+      if (rec.receiptId) await db.del('receipts', rec.receiptId);
+      rec.receiptId = id; await db.put('done', rec);
+      render(); toast('접수증을 보관했습니다');
     } else if (el.dataset.action === 'restore') {
       try {
         const data = JSON.parse(await file.text());

@@ -127,3 +127,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .menu a { display: flex; align-items: center; justify-content: space-between; padding: 16px; border-bottom: 1px solid var(--line); color: var(--text); font-weight: 600; }
 .menu a:last-child { border-bottom: 0; }
 .menu .card { padding: 0; }
+
+.print-only { display: none; }
+@media print {
+  :root { --bg: #fff; --card: #fff; --text: #000; --muted: #444; --line: #bbb; --accent: #f0f0f0; }
+  body { background: #fff; font-size: 12px; }
+  .topbar, .bottomnav, .fab, .btn, .btn-row, .month-nav, .notice, .no-print { display: none !important; }
+  .print-only { display: block; margin-bottom: 10px; font-size: 13px; }
+  .app { padding: 0; max-width: none; }
+  .card { break-inside: avoid; border-color: #bbb; }
+  h1 { font-size: 18px; } h2 { font-size: 14px; margin-top: 14px; }
+  a { color: inherit; }
+}
