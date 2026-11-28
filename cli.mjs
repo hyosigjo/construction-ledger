@@ -85,6 +85,20 @@ function findWorker(ctx, name) {
   return ws[0] || null;
 }
 
+const EXT_TYPE = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic' };
+async function attachFile(filePath) {
+  const buf = await fs.readFile(filePath).catch(() => die(`사진 파일을 읽을 수 없습니다: ${filePath}`));
+  const ext = filePath.split('.').pop().toLowerCase();
+  const id = uid();
+  await store.putReceipt(id, buf, EXT_TYPE[ext] || 'image/jpeg');
+  return id;
+}
+function dayLogs(ctx, date, siteQ) {
+  let logs = ctx.logs.filter((l) => l.date === date);
+  if (siteQ) { const site = findSite(ctx, siteQ); logs = logs.filter((l) => l.siteId === site.id); }
+  return logs;
+}
+
 // ── 명령 ──
 const cmds = {};
 
@@ -109,7 +123,16 @@ cmds.help = () => console.log(`현장 관리장부 CLI
                        [--memo "특이사항"] [--replace]
        같은 사업체·현장·날짜 일지가 있으면 거기에 덧붙입니다(--replace 면 교체).
        증빙 코드: tax=세금계산서  tax-pending=세금계산서 받을 예정  card=카드  cash=현금영수증  simple=간이영수증  none=없음
-  node cli.mjs done "<기한 key>"  [--undo]        신고 완료 체크 (key는 deadlines 출력에 표시)
+  node cli.mjs log del --company 호미건축 --site "○○빌라" --date today            일지 삭제
+  node cli.mjs log rm  --company 호미건축 --site "○○빌라" --date today --expense 2   지출 2번 제거 (log show 의 번호)
+                       ... --income 1 | --worker 김철수                               매출 1번 제거 / 출근자 제거
+  node cli.mjs receipt add --company 호미건축 --date today --match 대한건재 --file ~/Desktop/IMG_1.jpg
+                       지출에 영수증 사진 붙이기 (--match 거래처/메모 일부, --amount 금액, --site 현장, --expense 번호 로 특정)
+       log add 의 --expense 6번째 칸에 사진 경로를 넣으면 기록과 동시에 첨부: "자재|대한건재|150000|card|철근|~/Desktop/IMG_1.jpg"
+  node cli.mjs done "<기한 key>" [--file 접수증.jpg] [--undo]   신고 완료 체크 (+접수증 사진 보관). key는 deadlines 출력에 표시
+  node cli.mjs brief                              아침 브리핑: 지난 기한·2주 내 기한·어제 일지 유무·이달 증빙 상태 (전체 사업체)
+  node cli.mjs package --month 2026-11 --out ./세무사전달   두 사업체 월 집계 CSV·영수증을 사업체별 폴더로 한 번에
+  node cli.mjs check                              데이터 이상 점검 (현장 없는 일지, 금액 0, 중복 일지 등)
   node cli.mjs company set --company KL건설 [--name 새이름] [--type corporate|individual] [--bizNo ...] [--officerRegDate 2019-05-10] [--officerTerm 3]
 
 이동
@@ -186,13 +209,32 @@ cmds.log = async ({ pos, opt }) => {
       console.log(`\n■ ${l.date}  ${CORE.siteName(ctx, l.siteId)}  ${l.weather || ''}  id=${l.id}`);
       if (l.work) console.log(`  작업: ${l.work}`);
       if ((l.attendance || []).length) console.log(`  출근 ${l.attendance.length}명: ` + l.attendance.map((a) => `${CORE.workerName(ctx, a.workerId)}(${won(a.wage)})`).join(', '));
-      for (const e of l.expenses || []) console.log(`  지출: ${e.category} ${e.vendor || ''} ${won(e.amount)} [${RULES.PROOF_LABEL[e.proof] || '증빙 없음'}]${e.receiptId ? ' 📷' : ''} ${e.memo || ''}` + RULES.checkExpense(e).map((x) => `  ⚠ ${x.text}`).join(''));
-      for (const i of l.income || []) console.log(`  매출: ${i.type} ${won(i.amount)} 세금계산서 ${i.taxInvoice ? '발행' : '미발행'} ${i.memo || ''}`);
+      (l.expenses || []).forEach((e, i) => console.log(`  지출[${i + 1}]: ${e.category} ${e.vendor || ''} ${won(e.amount)} [${RULES.PROOF_LABEL[e.proof] || '증빙 없음'}]${e.receiptId ? ' 📷' : ''} ${e.memo || ''}` + RULES.checkExpense(e).map((x) => `  ⚠ ${x.text}`).join('')));
+      (l.income || []).forEach((x, i) => console.log(`  매출[${i + 1}]: ${x.type} ${won(x.amount)} 세금계산서 ${x.taxInvoice ? '발행' : '미발행'} ${x.memo || ''}`));
       if (l.memo) console.log(`  메모: ${l.memo}`);
     }
     return;
   }
-  if (pos[0] !== 'add') die('log add | log show');
+  if (pos[0] === 'del') {
+    const site = findSite(ctx, opt.site); const date = parseDate(opt.date);
+    const log = ctx.logs.find((l) => l.siteId === site.id && l.date === date);
+    if (!log) die('해당 일지가 없습니다');
+    for (const e of log.expenses || []) if (e.receiptId) await store.delReceipt(e.receiptId);
+    await store.del('logs', log.id);
+    return console.log(`일지 삭제: ${date} ${site.name} (${c.name})`);
+  }
+  if (pos[0] === 'rm') {
+    const site = findSite(ctx, opt.site); const date = parseDate(opt.date);
+    const log = ctx.logs.find((l) => l.siteId === site.id && l.date === date);
+    if (!log) die('해당 일지가 없습니다');
+    if (opt.expense) { const i = Number(opt.expense) - 1; const e = log.expenses[i]; if (!e) die('지출 번호가 맞지 않습니다 (log show 로 확인)'); log.expenses.splice(i, 1); if (e.receiptId) await store.delReceipt(e.receiptId); console.log(`지출 제거: ${e.vendor || e.category} ${won(e.amount)}`); }
+    else if (opt.income) { const i = Number(opt.income) - 1; const x = log.income[i]; if (!x) die('매출 번호가 맞지 않습니다'); log.income.splice(i, 1); console.log(`매출 제거: ${x.type} ${won(x.amount)}`); }
+    else if (opt.worker && opt.worker !== true) { const w = findWorker(ctx, String(opt.worker)); if (!w) die('명부에 없는 이름'); const n = log.attendance.length; log.attendance = log.attendance.filter((a) => a.workerId !== w.id); if (n === log.attendance.length) die('그 날 출근 기록에 없습니다'); console.log(`출근 제거: ${w.name}`); }
+    else die('--expense N | --income N | --worker 이름 중 하나를 지정하세요');
+    await store.put('logs', log);
+    return;
+  }
+  if (pos[0] !== 'add') die('log add | log show | log del | log rm');
   const site = findSite(ctx, opt.site);
   const date = parseDate(opt.date);
   let log = ctx.logs.find((l) => l.siteId === site.id && l.date === date);
@@ -217,12 +259,14 @@ cmds.log = async ({ pos, opt }) => {
   }
   const PROOF_ALIAS = { '세금계산서': 'tax', '계산서': 'tax', '세금계산서예정': 'tax-pending', '받을예정': 'tax-pending', '카드': 'card', '현금영수증': 'cash', '현영': 'cash', '간이': 'simple', '간이영수증': 'simple', '없음': 'none', '현금': 'none' };
   for (const spec of list(opt.expense)) {
-    const [category, vendor, amount, proofRaw, memo] = String(spec).split('|').map((x) => (x || '').trim());
-    if (!amount) die(`지출 형식: "분류|거래처|금액|증빙|메모" ← ${spec}`);
+    const [category, vendor, amount, proofRaw, memo, photo] = String(spec).split('|').map((x) => (x || '').trim());
+    if (!amount) die(`지출 형식: "분류|거래처|금액|증빙|메모|사진경로" ← ${spec}`);
     const pr = (proofRaw || 'none').replace(/\s/g, '');
     const proof = RULES.PROOF_LABEL[pr] ? pr : PROOF_ALIAS[pr] || 'none';
     const cat = RULES.EXPENSE_CATEGORIES.find((x) => x.includes(category) || category.includes(x)) || category || '기타';
-    log.expenses.push({ id: uid(), category: cat, vendor, amount: Number(amount), proof, receiptId: '', memo: memo || '' });
+    const receiptId = photo ? await attachFile(photo.replace(/^~/, process.env.HOME || '')) : '';
+    log.expenses.push({ id: uid(), category: cat, vendor, amount: Number(amount), proof, receiptId, memo: memo || '' });
+    if (receiptId) notes.push(`영수증 사진 첨부: ${vendor || cat} ${won(amount)}`);
   }
   for (const spec of list(opt.income)) {
     const [type, amount, inv, memo] = String(spec).split('|').map((x) => (x || '').trim());
@@ -254,15 +298,119 @@ cmds.deadlines = async ({ opt }) => {
 };
 
 cmds.done = async ({ pos, opt }) => {
-  const key = pos[0]; if (!key) die('done "<key>"');
-  if (opt.undo) { await store.del('done', key); return console.log('완료 해제: ' + key); }
-  await store.put('done', { id: key, doneAt: new Date().toISOString() });
-  console.log('완료 처리: ' + key);
+  const key = pos[0]; if (!key) die('done "<key>" [--file 접수증.jpg]');
+  const prev = await store.get('done', key);
+  if (opt.undo) { if (prev && prev.receiptId) await store.delReceipt(prev.receiptId); await store.del('done', key); return console.log('완료 해제: ' + key); }
+  const rec = prev || { id: key, doneAt: new Date().toISOString() };
+  if (opt.file && opt.file !== true) { if (rec.receiptId) await store.delReceipt(rec.receiptId); rec.receiptId = await attachFile(String(opt.file).replace(/^~/, process.env.HOME || '')); }
+  await store.put('done', rec);
+  console.log(`완료 처리: ${key}${rec.receiptId ? ' (접수증 사진 보관됨)' : ''}`);
+};
+
+cmds.receipt = async ({ pos, opt }) => {
+  if (pos[0] !== 'add') die('receipt add --company ... --date ... --match 거래처 --file 사진');
+  const D = await loadAll(); const c = findCompany(D, opt.company); const ctx = ctxFor(D, c);
+  if (!opt.file || opt.file === true) die('--file 사진 경로가 필요합니다');
+  const date = parseDate(opt.date);
+  const logs = dayLogs(ctx, date, opt.site);
+  if (!logs.length) die(`${date} 일지가 없습니다`);
+  let cands = logs.flatMap((l) => l.expenses.map((e, i) => ({ l, e, i })));
+  if (opt.expense) cands = cands.filter((x) => x.i === Number(opt.expense) - 1);
+  if (opt.match && opt.match !== true) { const m = String(opt.match).replace(/\s/g, ''); cands = cands.filter((x) => `${x.e.vendor}${x.e.memo}${x.e.category}`.replace(/\s/g, '').includes(m)); }
+  if (opt.amount) cands = cands.filter((x) => Number(x.e.amount) === Number(opt.amount));
+  if (cands.length !== 1) die(`지출을 특정할 수 없습니다 (${cands.length}건): ` + cands.map((x) => `[${x.i + 1}] ${CORE.siteName(ctx, x.l.siteId)} ${x.e.vendor || x.e.category} ${won(x.e.amount)}`).join(', ') + '  → --match/--amount/--site/--expense 로 좁히세요');
+  const { l, e } = cands[0];
+  if (e.receiptId) await store.delReceipt(e.receiptId);
+  e.receiptId = await attachFile(String(opt.file).replace(/^~/, process.env.HOME || ''));
+  await store.put('logs', l);
+  console.log(`영수증 첨부: ${date} ${CORE.siteName(ctx, l.siteId)} ${e.vendor || e.category} ${won(e.amount)}`);
+};
+
+cmds.brief = async () => {
+  const D = await loadAll();
+  const t = today(), y = addDays(t, -1);
+  for (const c of D.settings.companies) {
+    const ctx = ctxFor(D, c);
+    const dl = CORE.computeDeadlines(ctx, addDays(t, -60), addDays(t, 14)).filter((d) => !d.done && d.applies);
+    const over = dl.filter((d) => d.dday < 0), soon = dl.filter((d) => d.dday >= 0);
+    const k = t.slice(0, 7);
+    const R = CORE.monthReport(ctx, k);
+    const active = ctx.sites.filter((s) => s.status !== 'done');
+    const yLogs = ctx.logs.filter((l) => l.date === y), tLogs = ctx.logs.filter((l) => l.date === t);
+    console.log(`\n■ ${c.name}`);
+    if (over.length) { console.log(`  ‼ 지난 기한 ${over.length}건`); for (const d of over) console.log(`     ${d.due} (${-d.dday}일 지남) ${d.title}${d.sub ? ' · ' + d.sub : ''}  key=${d.key}`); }
+    if (soon.length) { console.log(`  ○ 2주 안 기한 ${soon.length}건`); for (const d of soon) console.log(`     ${d.due} D-${d.dday} ${d.title}${d.sub ? ' · ' + d.sub : ''}${d.shifted ? ` (${d.shiftReason}→영업일)` : ''}`); }
+    if (!over.length && !soon.length) console.log('  기한: 2주 안에 없음');
+    console.log(`  진행 현장 ${active.length}곳 · 어제 일지 ${yLogs.length}건 · 오늘 일지 ${tLogs.length}건${active.length && !yLogs.length ? '  ← 어제 기록 없음(휴무였는지 확인)' : ''}`);
+    const bad = R.issues.filter((x) => x.issues.some((i) => i.level === 'bad')).length;
+    console.log(`  이달: 수금 ${won(R.tot.income)} · 인건비 ${won(R.tot.labor)} · 지출 ${won(R.tot.exp)} · 증빙 미비 ${bad}건 · 사진 없음 ${R.issues.length - bad}건 · 세금계산서 대기 ${R.taxPending.length}건 · 매출 미발행 ${R.invoiceMissing.length}건`);
+  }
+};
+
+async function writeReport(ctx, k, outDir) {
+  const c = ctx.company; const R = CORE.monthReport(ctx, k);
+  await fs.mkdir(outDir, { recursive: true });
+  const files = { [`근로내역_${c.name}_${k}.csv`]: CORE.csvWorkers(ctx, k), [`출근부_${c.name}_${k}.csv`]: CORE.csvAttendance(ctx, k), [`지출내역_${c.name}_${k}.csv`]: CORE.csvExpenses(ctx, k), [`매출수금_${c.name}_${k}.csv`]: CORE.csvIncome(ctx, k) };
+  for (const [name, rows] of Object.entries(files)) await fs.writeFile(join(outDir, name), CORE.toCSV(rows), 'utf8');
+  const rdir = join(outDir, '영수증'); let n = 0;
+  const safe = (t) => String(t || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 30);
+  for (const { l, e } of R.expenses) {
+    if (!e.receiptId) continue;
+    const r = await store.getReceipt(e.receiptId); if (!r) continue;
+    await fs.mkdir(rdir, { recursive: true });
+    const ext = Object.entries(EXT_TYPE).find(([, t]) => t === r.contentType)?.[0] || 'jpg';
+    await fs.writeFile(join(rdir, `${l.date}_${safe(CORE.siteName(ctx, l.siteId))}_${safe(e.vendor || e.category)}_${Number(e.amount) || 0}원.${ext}`), r.buffer); n++;
+  }
+  const lines = [`${c.name} ${k} 집계 (출력 ${today()})`, '', '현장별: 수금 / 인건비 / 지출 / 차액'];
+  for (const r of R.bySite) lines.push(`  ${r.s.name} (${r.days}일): ${won(r.income)} / ${won(r.labor)} / ${won(r.exp)} / ${won(r.income - r.labor - r.exp)}`);
+  lines.push(`  합계: ${won(R.tot.income)} / ${won(R.tot.labor)} / ${won(R.tot.exp)} / ${won(R.tot.income - R.tot.labor - R.tot.exp)}`, '', '근로자별:');
+  for (const w of R.workers) lines.push(`  ${w.name}: ${w.days}일 ${won(w.wage)} (${w.sites.join(', ')})`);
+  lines.push('', `증빙 확인 필요 ${R.issues.length}건 / 세금계산서 수취 대기 ${R.taxPending.length}건 / 매출 세금계산서 미발행 ${R.invoiceMissing.length}건`);
+  for (const { log, exp, issues } of R.issues) lines.push(`  - ${log.date} ${exp.vendor || exp.category} ${won(exp.amount)}: ${issues.map((x) => x.text).join('; ')}`);
+  for (const { l, i } of R.invoiceMissing) lines.push(`  - [매출 미발행] ${l.date} ${i.type} ${won(i.amount)} ${i.memo || ''}`);
+  lines.push('', `영수증 사진 ${n}장 (영수증 폴더)`);
+  await fs.writeFile(join(outDir, '요약.txt'), lines.join('\n') + '\n', 'utf8');
+  return { R, n, text: lines.join('\n') };
+}
+
+cmds.package = async ({ opt }) => {
+  const D = await loadAll();
+  const k = opt.month && opt.month !== true ? opt.month : today().slice(0, 7);
+  const base = opt.out && opt.out !== true ? opt.out : join(root, '세무사전달');
+  for (const c of D.settings.companies) {
+    const ctx = ctxFor(D, c);
+    const out = join(base, `${c.name}_${k}`);
+    const { R, n } = await writeReport(ctx, k, out);
+    console.log(`${c.name} ${k}: 일지 ${R.logs.length}건, CSV 4종 + 영수증 ${n}장, 확인 필요 ${R.issues.length + R.invoiceMissing.length}건 → ${out}`);
+  }
+  console.log('각 폴더의 요약.txt 를 먼저 읽고, 확인 필요 항목을 처리한 뒤 세무사에게 폴더째 보내세요.');
+};
+
+cmds.check = async () => {
+  const D = await loadAll();
+  const problems = [];
+  for (const l of D.logs) {
+    const c = D.settings.companies.find((x) => x.id === l.companyId);
+    const tag = `${l.date} ${c ? c.name : '(사업체?)'}`;
+    if (!c) problems.push(`${tag}: 사업체 id 불명 (${l.companyId})`);
+    if (!D.sites.some((s) => s.id === l.siteId)) problems.push(`${tag}: 현장이 삭제되었거나 없음 (일지 id ${l.id})`);
+    for (const a of l.attendance || []) if (!D.workers.some((w) => w.id === a.workerId)) problems.push(`${tag}: 명부에 없는 근로자 출근 기록`);
+    for (const e of l.expenses || []) if (!(Number(e.amount) > 0)) problems.push(`${tag}: 금액 0 또는 비어 있는 지출 (${e.vendor || e.category})`);
+    if (!(l.attendance || []).length && !(l.expenses || []).length && !(l.income || []).length && !l.work) problems.push(`${tag}: 내용이 비어 있는 일지`);
+    const dup = D.logs.filter((x) => x !== l && x.companyId === l.companyId && x.siteId === l.siteId && x.date === l.date);
+    if (dup.length && l.id < dup[0].id) problems.push(`${tag}: 같은 현장·날짜 일지가 ${dup.length + 1}건 (합치거나 하나를 삭제)`);
+  }
+  for (const s of D.sites) if (s.status !== 'done' && s.endDate && s.endDate < today()) problems.push(`현장 "${s.name}": 준공예정일(${s.endDate})이 지났는데 진행 중 — 완료 처리 또는 날짜 수정`);
+  for (const w of D.workers) if (!(Number(w.dailyWage) > 0)) problems.push(`근로자 "${w.name}": 기본 일당이 0`);
+  for (const c of D.settings.companies) if (c.type === 'corporate' && !c.officerRegDate) problems.push(`${c.name}: 법인인데 최근 임원 등기일이 비어 있음 → 등기 기한 계산 불가`);
+  if (!problems.length) return console.log('이상 없음');
+  console.log(`확인 필요 ${problems.length}건`); for (const p of problems) console.log(' - ' + p);
 };
 
 cmds.report = async ({ opt }) => {
   const D = await loadAll(); const c = findCompany(D, opt.company); const ctx = ctxFor(D, c);
   const k = opt.month && opt.month !== true ? opt.month : today().slice(0, 7);
+  if (opt.out && opt.out !== true) { const { text, n } = await writeReport(ctx, k, opt.out); console.log(text); console.log(`\nCSV 4종${n ? ` + 영수증 ${n}장` : ''} + 요약.txt → ${opt.out}`); return; }
   const R = CORE.monthReport(ctx, k);
   console.log(`■ ${c.name} ${k} 집계`);
   console.log('현장별: 수금 / 인건비 / 지출 / 차액');
@@ -272,21 +420,6 @@ cmds.report = async ({ opt }) => {
   for (const w of R.workers) console.log(`  ${w.name}: ${w.days}일 ${won(w.wage)} (${w.sites.join(', ')})`);
   console.log(`증빙 확인 필요 ${R.issues.length}건, 세금계산서 수취 대기 ${R.taxPending.length}건, 매출 세금계산서 미발행 ${R.invoiceMissing.length}건`);
   for (const { log, exp, issues } of R.issues) console.log(`  - ${log.date} ${exp.vendor || exp.category} ${won(exp.amount)}: ${issues.map((x) => x.text).join('; ')}`);
-  if (opt.out && opt.out !== true) {
-    await fs.mkdir(opt.out, { recursive: true });
-    const files = { [`근로내역_${c.name}_${k}.csv`]: CORE.csvWorkers(ctx, k), [`출근부_${c.name}_${k}.csv`]: CORE.csvAttendance(ctx, k), [`지출내역_${c.name}_${k}.csv`]: CORE.csvExpenses(ctx, k), [`매출수금_${c.name}_${k}.csv`]: CORE.csvIncome(ctx, k) };
-    for (const [name, rows] of Object.entries(files)) await fs.writeFile(join(opt.out, name), CORE.toCSV(rows), 'utf8');
-    // 영수증 사진 복사
-    const rdir = join(opt.out, '영수증'); let n = 0;
-    for (const { l, e } of R.expenses) {
-      if (!e.receiptId) continue;
-      const r = await store.getReceipt(e.receiptId); if (!r) continue;
-      await fs.mkdir(rdir, { recursive: true });
-      const safe = (t) => String(t || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 30);
-      await fs.writeFile(join(rdir, `${l.date}_${safe(CORE.siteName(ctx, l.siteId))}_${safe(e.vendor || e.category)}_${Number(e.amount) || 0}원.jpg`), r.buffer); n++;
-    }
-    console.log(`\nCSV 4종${n ? ` + 영수증 ${n}장` : ''} → ${opt.out}`);
-  }
 };
 
 cmds.import = async ({ pos }) => {

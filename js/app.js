@@ -613,7 +613,7 @@
             <div class="body">
               <div class="title">${esc(d.title)}${d.sub ? ` <span class="muted small">· ${esc(d.sub)}</span>` : ''}
                 ${!d.applies ? ' <span class="badge muted">해당 없음</span>' : ''}</div>
-              <div class="meta">${esc(d.agency)} · ${d.due.slice(0, 4)}년 ${dateLabel(d.due)}${d.shifted ? ' <span class="badge muted">주말→영업일</span>' : ''} ${!d.done && d.applies ? ddayBadge(d.dday) : ''}</div>
+              <div class="meta">${esc(d.agency)} · ${d.due.slice(0, 4)}년 ${dateLabel(d.due)}${d.shifted ? ` <span class="badge muted">${d.shiftReason}→영업일 (원래 ${d.origDue.slice(5).replace('-', '/')})</span>` : ''} ${!d.done && d.applies ? ddayBadge(d.dday) : ''}</div>
               ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ''}
               ${d.done ? doneProofRow(d.key, d.done) : ''}
             </div>
@@ -712,7 +712,7 @@
     const events = dl.map((d) => ({
       uid: d.key.replace(/[^\w.-]/g, '_'), allDay: true, date: d.due,
       summary: `[신고] ${d.title}${d.sub ? ' · ' + d.sub : ''} (${c.name})`,
-      desc: `${d.agency}\n${d.desc || ''}\n\n현장 관리장부에서 생성`,
+      desc: `${d.agency}\n${d.desc || ''}${d.shifted ? `\n(원래 기한 ${d.origDue}, ${d.shiftReason}이라 다음 영업일로 표시)` : ''}\n\n현장 관리장부에서 생성`,
       alarms: ['-P6DT15H', '-PT15H'], // 7일 전 09:00, 전날 09:00
     }));
     downloadText(`신고기한_${c.name}_${t}.ics`, icsWrap(events, `신고 기한 · ${c.name}`), 'text/calendar');

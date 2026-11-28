@@ -53,8 +53,8 @@
       }
     }
     for (const d of out) {
-      const wd = new Date(d.due + 'T00:00:00').getDay();
-      if (wd === 6 || wd === 0) { d.origDue = d.due; d.due = g.addDays(d.due, wd === 6 ? 2 : 1); d.shifted = true; }
+      const b = RULES.toBusinessDay(d.due);
+      if (b.shifted) { d.origDue = d.due; d.due = b.due; d.shifted = true; d.shiftReason = b.reason; }
     }
     return out.filter((d) => (d.sticky && d.due < fromYMD) || (d.due >= fromYMD && d.due <= toYMD_))
       .map((d) => Object.assign(d, { done: isDone(ctx, d.key), dday: daysBetween(today, d.due) }))

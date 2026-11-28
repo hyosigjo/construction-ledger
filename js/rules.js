@@ -127,6 +127,29 @@ const RULES = {
     return tasks;
   },
 
+  // 공휴일 (관공서의 공휴일에 관한 규정 + 대체공휴일). 음력 명절은 해마다 확인해 추가하세요.
+  // 기한이 토·일·공휴일이면 다음 영업일까지 신고·납부할 수 있습니다(국세기본법 제5조 등).
+  HOLIDAYS: {
+    2026: ['01-01', '02-16', '02-17', '02-18', '03-01', '03-02', '05-05', '05-24', '05-25', '06-03', '06-06', '08-15', '08-17', '09-24', '09-25', '09-26', '10-03', '10-05', '10-09', '12-25'],
+    // 2027 음력 명절(설·부처님오신날·추석)은 공식 발표 후 확인 필요
+    2027: ['01-01', '02-05', '02-06', '02-07', '02-08', '03-01', '05-05', '05-13', '06-06', '08-15', '08-16', '09-14', '09-15', '09-16', '10-03', '10-04', '10-09', '12-25'],
+  },
+  isHoliday(ymd) {
+    const y = Number(ymd.slice(0, 4));
+    return (RULES.HOLIDAYS[y] || []).includes(ymd.slice(5));
+  },
+  // 토·일·공휴일이면 다음 영업일. 반환: { due, shifted, reason }
+  toBusinessDay(ymd) {
+    let d = ymd, reason = '';
+    for (let i = 0; i < 10; i++) {
+      const wd = new Date(d + 'T00:00:00').getDay();
+      if (wd === 0 || wd === 6) { reason = reason || '주말'; d = addDays(d, 1); continue; }
+      if (RULES.isHoliday(d)) { reason = reason || '공휴일'; d = addDays(d, 1); continue; }
+      break;
+    }
+    return { due: d, shifted: d !== ymd, reason };
+  },
+
   // 지출 증빙 판정
   PROOF_LABEL: {
     tax: '세금계산서',

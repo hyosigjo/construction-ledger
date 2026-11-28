@@ -23,7 +23,7 @@
 - **영수증 사진 묶음** (집계) — 그 달 영수증 사진 전부와 지출내역 CSV를 ZIP 하나로 내려받아 세무사에게 전달.
 - **인쇄 · PDF 저장** (집계) — 휴대폰 공유 메뉴에서 PDF로 저장하거나 바로 인쇄.
 - **접수증 보관** (기한) — 신고 완료 체크 후 접수증(신고필증) 사진을 붙여둘 수 있습니다. 과태료 이의 제기 시 근거가 됩니다.
-- **주말 기한 보정** — 기한이 토·일이면 다음 월요일로 표시합니다(공휴일은 직접 확인 필요).
+- **주말·공휴일 기한 보정** — 기한이 토·일·공휴일이면 다음 영업일로 표시하고 원래 날짜를 함께 보여줍니다. 공휴일 표는 `js/rules.js` 의 HOLIDAYS(2026 확정, 2027 음력 명절은 확인 필요).
 - **백업 알림** (홈) — 일지가 5건 이상인데 30일 넘게 백업하지 않으면 홈에 안내가 뜹니다.
 - **세금계산서 확인** (집계) — 지출 증빙을 "세금계산서 (받을 예정)"으로 적어두면 월말에 못 받은 건이 목록으로 남고, 매출 중 세금계산서를 발행하지 않은 건도 함께 보입니다.
 
@@ -78,10 +78,14 @@ GitHub Pages로 배포되어 있으며, `main` 브랜치에 푸시하면 1~2분 
 `node cli.mjs help` 로 전체 명령을 볼 수 있습니다. 주요 명령:
 
 ```bash
-node cli.mjs log add --company 호미건축 --site "빌라" --attend "김철수,박영희:200000" --expense "자재|대한건재|150000|card|철근"
+node cli.mjs brief                                    # 아침 브리핑 (지난 기한·2주 내 기한·어제 일지·이달 증빙)
+node cli.mjs log add --company 호미건축 --site "빌라" --attend "김철수,박영희:200000" --expense "자재|대한건재|150000|card|철근|~/Desktop/영수증.jpg"
+node cli.mjs receipt add --company 호미건축 --date today --match 대한건재 --file ~/Desktop/영수증.jpg
 node cli.mjs log show --company 호미건축 --date today
-node cli.mjs deadlines --days 45
-node cli.mjs report --company KL건설 --month 2026-11 --out ./세무사전달/KL건설_2026-11
+node cli.mjs log rm --company 호미건축 --site 빌라 --date today --expense 2
+node cli.mjs done "<key>" --file ~/Desktop/접수증.jpg
+node cli.mjs check
+node cli.mjs package --month 2026-11                  # 두 사업체 세무사 전달 폴더 생성
 ```
 
 ## 실행 방법
