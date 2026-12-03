@@ -180,7 +180,7 @@ cmds.site = async ({ pos, opt }) => {
   const D = await loadAll(); const c = findCompany(D, opt.company);
   if (!opt.name || opt.name === true) die('--name 현장명이 필요합니다');
   const s = { id: uid(), companyId: c.id, name: String(opt.name).trim(), client: opt.client && opt.client !== true ? opt.client : '', contractAmount: Number(opt.amount) || '',
-    contractDate: opt.contract && opt.contract !== true ? parseDate(opt.contract) : '', startDate: parseDate(opt.start), endDate: opt.end && opt.end !== true ? parseDate(opt.end) : '',
+    contractDate: opt.contract && opt.contract !== true ? parseDate(opt.contract) : '', startDate: opt.start && opt.start !== true ? parseDate(opt.start) : '', endDate: opt.end && opt.end !== true ? parseDate(opt.end) : '',
     retirementFund: !!opt.retire, status: 'active', note: opt.note && opt.note !== true ? opt.note : '' };
   await store.put('sites', s);
   console.log(`현장 등록: ${s.name} (${c.name})  착공 ${s.startDate}`);
