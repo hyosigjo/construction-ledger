@@ -19,8 +19,8 @@ const store = new FileStore(process.env.DATA_DIR || join(root, 'data'));
 await store.ensure();
 
 const DEFAULT_SETTINGS = { id: 'settings', companies: [
-  { id: 'c1', name: '호미건축', type: 'individual', bizNo: '', note: '' },
-  { id: 'c2', name: 'KL건설', type: 'individual', bizNo: '', note: '' },
+  { id: 'c1', name: '호미건축', type: 'corporate', bizNo: '', note: '유한회사 호미건축' },
+  { id: 'c2', name: 'KL건설', type: 'corporate', bizNo: '', note: '(주)케이엘건설' },
 ], activeCompanyId: 'c1' };
 
 // ── 인자 파싱: 위치 인자 + --key value (반복 가능) + --flag ──

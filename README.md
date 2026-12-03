@@ -148,3 +148,14 @@ manifest.json, sw.js   홈 화면 설치·오프라인
 - 근로내용확인신고·지급명세서 전산 양식(홈택스/토탈서비스 업로드 형식)으로 바로 내보내기
 - 거래처별 세금계산서 수취 여부 추적, 월말 자동 미수취 목록
 - 사진에서 금액·상호 자동 인식(OCR)
+
+## 통장내역 PDF 분석 (`tools/`)
+
+농협 인터넷뱅킹에서 내려받은 거래내역 PDF를 표로 바꾸고 분류·월별 요약을 만듭니다. 결과는 `data/bank/`(gitignore)에만 저장됩니다.
+
+```bash
+pip3 install --user pdfplumber
+python3 -I tools/bank_extract.py data/bank 통장1.pdf 통장2.pdf ...   # 계좌별 CSV/JSON (잔액 연속성 검증)
+python3 -I tools/bank_report.py data/bank/케이엘건설_2026.json data/bank/호미건축_2026.json   # 분석_*.md, *_분류.csv
+```
+분류(매출 추정·외주/자재·급여·개인이체·관계인 이체·세금·4대보험·카드 등)는 거래기록사항·메모의 키워드로 추정한 것이므로 "확인 필요" 항목은 사용자 확인 후 장부에 반영합니다.
